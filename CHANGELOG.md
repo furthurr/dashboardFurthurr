@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.19.0] - 2026-12-02
+
+### Funcionalidades
+
+- Optimizar nuevos adjuntos JPEG, PNG y WebP estáticos del Kanban en el navegador, sin enviar imágenes a servicios externos.
+- Mostrar el ahorro estimado y permitir conservar el original sin cambios. Si no se puede optimizar o el ahorro es menor al 5 %, se conserva el original.
+- Mantener intactos los adjuntos históricos. Esta publicación no requiere migraciones ni cambios de backend.
+
 ## [v0.18.0] - 2026-12-02
 
 ### Funcionalidades
