@@ -5,6 +5,12 @@ import { BOARD_COLUMNS } from './constants'
 import { PRIORITY_COLORS } from './constants'
 import { AssigneePicker, type AssigneeOptions } from './AssigneePicker'
 import { getClipboardImages } from './clipboardImages'
+import { maxAttachmentBytes } from './taskImageInput'
+import { useTaskFileQueue } from './useTaskFileQueue'
+
+function formatFileSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 interface CreateTaskModalProps {
   isOpen: boolean
@@ -28,7 +34,7 @@ export function CreateTaskModal({ isOpen, onClose, onSubmit, isLoading, errorMes
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState<TaskStatus>('backlog')
   const [priority, setPriority] = useState<TaskPriority>('normal')
-  const [files, setFiles] = useState<File[]>([])
+  const fileQueue = useTaskFileQueue()
   const [assigneeIds, setAssigneeIds] = useState<string[]>(() => [...initialAssigneeIds])
   const [fileError, setFileError] = useState<string | null>(null)
   const formId = useId()
@@ -39,17 +45,16 @@ export function CreateTaskModal({ isOpen, onClose, onSubmit, isLoading, errorMes
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (isLoading || !title.trim()) return
-    onSubmit({ title: title.trim(), description: description.trim() || undefined, status, priority, files, assigneeIds })
+    onSubmit({ title: title.trim(), description: description.trim() || undefined, status, priority, files: fileQueue.files, assigneeIds })
   }
 
   const addFiles = (selectedFiles: File[]) => {
     if (selectedFiles.length === 0) return
 
-    const maxFileSize = 5 * 1024 * 1024
-    const validFiles = selectedFiles.filter((file) => file.size <= maxFileSize)
-    const oversizedFiles = selectedFiles.filter((file) => file.size > maxFileSize)
+    const validFiles = selectedFiles.filter((file) => file.size <= maxAttachmentBytes)
+    const oversizedFiles = selectedFiles.filter((file) => file.size > maxAttachmentBytes)
 
-    if (validFiles.length > 0) setFiles((current) => [...current, ...validFiles])
+    if (validFiles.length > 0) fileQueue.addFiles(validFiles)
     setFileError(oversizedFiles.length > 0
       ? `No se añadieron archivos superiores a 5 MB: ${oversizedFiles.map((file) => file.name).join(', ')}.`
       : null)
@@ -135,31 +140,55 @@ export function CreateTaskModal({ isOpen, onClose, onSubmit, isLoading, errorMes
             >
               Seleccionar archivos
             </button>
-            {files.length === 0 && <span className="text-sm text-[var(--color-text-muted)]">Ningún archivo seleccionado</span>}
+            {fileQueue.items.length === 0 && <span className="text-sm text-[var(--color-text-muted)]">Ningún archivo seleccionado</span>}
           </div>
           {fileError && <p id={`${formId}-files-error`} role="alert" className="ui-feedback ui-feedback--error">{fileError}</p>}
-          {files.length > 0 && (
+          {fileQueue.items.length > 0 && (
             <ul aria-label="Archivos seleccionados para adjuntar" className="space-y-2">
-              {files.map((file, index) => (
-                <li key={`${file.name}-${file.size}-${file.lastModified}-${index}`} className="ui-list-card flex flex-wrap items-center gap-3 p-3">
-                  <span className="min-w-0 flex-1 break-all text-sm text-[var(--color-text)]">{file.name}</span>
-                  <span className="shrink-0 text-xs text-[var(--color-text-muted)]">
-                    {file.size < 1024 * 1024 ? `${(file.size / 1024).toFixed(1)} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`}
-                  </span>
+              {fileQueue.items.map((item) => {
+                const saving = item.optimized && item.original.size > 0
+                  ? Math.round((1 - item.optimized.size / item.original.size) * 100)
+                  : 0
+                return <li key={item.id} className="ui-list-card flex flex-wrap items-center gap-3 p-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="break-all text-sm text-[var(--color-text)]">{item.original.name}</p>
+                    <p className="text-xs text-[var(--color-text-muted)]" aria-live="polite">
+                      {item.status === 'processing'
+                        ? `Optimizando imagen… (original: ${formatFileSize(item.original.size)})`
+                        : item.status === 'ready'
+                          ? item.preserveOriginal
+                            ? `Original: ${formatFileSize(item.original.size)}.`
+                            : `Optimizada: ${formatFileSize(item.optimized!.size)} (${saving}% menos que ${formatFileSize(item.original.size)}).`
+                          : item.status === 'unavailable'
+                            ? `Original: ${formatFileSize(item.original.size)} · No se pudo reducir de forma segura.`
+                            : formatFileSize(item.original.size)}
+                    </p>
+                  </div>
+                  {item.status === 'ready' && (
+                    <button
+                      type="button"
+                      className="ui-button ui-button--secondary ui-button--sm"
+                      aria-pressed={item.preserveOriginal}
+                      disabled={isLoading}
+                      onClick={() => fileQueue.setPreserveOriginal(item.id, !item.preserveOriginal)}
+                    >
+                      {item.preserveOriginal ? `Usar optimizada (${formatFileSize(item.optimized?.size ?? item.original.size)})` : 'Conservar original'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="ui-button ui-button--danger ui-button--sm"
-                    aria-label={`Quitar ${file.name}`}
+                    aria-label={`Quitar ${item.original.name}`}
                     disabled={isLoading}
                     onClick={() => {
-                      setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))
+                      fileQueue.removeFile(item.id)
                       setFileError(null)
                     }}
                   >
                     Quitar
                   </button>
                 </li>
-              ))}
+              })}
             </ul>
           )}
         </div>

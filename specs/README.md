@@ -28,6 +28,7 @@ SDD significa Specification Driven Development. En este proyecto significa:
 12. [`11-progreso.md`](./11-progreso.md)
 13. [`12-tableros-con-mis-pendientes.md`](./12-tableros-con-mis-pendientes.md)
 14. [`13-miniaturas-adjuntos.md`](./13-miniaturas-adjuntos.md)
+15. [`14-compresion-adjuntos.md`](./14-compresion-adjuntos.md)
 
 ## Estados De Una Spec
 

@@ -1,8 +1,9 @@
+import { inspectStaticTaskImage } from './taskImageInput'
+
 const maxSide = 320
 const maxBytes = 60 * 1024
 const maxPixels = 24_000_000
 const qualities = [0.8, 0.65, 0.5]
-const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
 export function thumbnailDataUrl(base64: unknown): string | null {
   return typeof base64 === 'string' && base64.length >= 24 && base64.length <= maxBytes * 4 / 3
@@ -10,8 +11,9 @@ export function thumbnailDataUrl(base64: unknown): string | null {
 }
 
 export async function createTaskThumbnail(file: File): Promise<string | null> {
-  if (!supportedTypes.has(file.type) || typeof createImageBitmap !== 'function') return null
+  if (typeof createImageBitmap !== 'function') return null
   try {
+    if (!await inspectStaticTaskImage(file, maxPixels)) return null
     const bitmap = await createImageBitmap(file)
     const canvas = document.createElement('canvas')
     try {

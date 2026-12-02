@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { Board, TaskWithAssignees, TaskStatus, TaskPriority, CommentWithAuthor, TaskAttachment } from '@/types'
 import { Dialog } from '@/shared/ui/Dialog'
 import { Toast } from '@/shared/ui/Toast'
@@ -9,6 +9,19 @@ import { AttachmentsList } from './AttachmentsList'
 import { AssigneePicker, type AssigneeOptions } from './AssigneePicker'
 import { getClipboardImages } from './clipboardImages'
 import { CopyTaskId } from './CopyTaskId'
+import { isTaskImageCandidate, maxAttachmentBytes } from './taskImageInput'
+import { optimizeTaskImage } from './optimizeTaskImage'
+
+interface ImageDraft {
+  original: File
+  status: 'processing' | 'ready' | 'unavailable'
+  optimized: File | null
+  preserveOriginal: boolean
+}
+
+function formatFileSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 type Operation = void | Promise<unknown>
 interface TaskDetailModalProps {
@@ -64,6 +77,8 @@ function TaskDetailContent({ task, comments, attachments, onClose, onSave, onDel
   const assignmentsDirty = assigneeIds.length !== savedAssigneeIds.length || assigneeIds.some((personId) => !savedAssigneeIds.includes(personId))
   const [comment, setComment] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [imageDraft, setImageDraft] = useState<ImageDraft | null>(null)
+  const imageController = useRef<AbortController | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<string | null>(null)
   const pendingRef = useRef(false)
@@ -71,6 +86,8 @@ function TaskDetailContent({ task, comments, attachments, onClose, onSave, onDel
   const { notice, setNotice, dismissNotice } = useToast()
   const [confirmDelete, setConfirmDelete] = useState<{ kind: 'task' | 'comment' | 'attachment'; id?: string; name?: string } | null>(null)
   const busy = pending !== null
+
+  useEffect(() => () => imageController.current?.abort(), [])
 
   async function perform(name: string, action: () => Operation, failure: string, success = '') {
     if (pendingRef.current) return false
@@ -114,21 +131,37 @@ function TaskDetailContent({ task, comments, attachments, onClose, onSave, onDel
     return perform('rename-attachment', () => onRenameAttachment(attachmentId, fileName), 'No se pudo cambiar el nombre del adjunto.', 'Nombre del adjunto actualizado.')
   }
 
+  function cancelImageDraft() {
+    imageController.current?.abort()
+    imageController.current = null
+    setImageDraft(null)
+    setFile(null)
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
   async function uploadAttachment(nextFile: File) {
     const upload = onUploadAttachment
-    if (!upload) return
+    if (!upload) return false
     const succeeded = await perform('upload', () => upload(nextFile), 'No se pudo subir el archivo.', 'Archivo adjuntado.')
-    if (succeeded) setFile(null)
+    if (succeeded) {
+      imageController.current = null
+      setImageDraft(null)
+      setFile(null)
+    }
     if (fileRef.current) fileRef.current.value = ''
+    return succeeded
   }
 
   function handleAttachmentFile(nextFile: File | null) {
     setError(null)
+    imageController.current?.abort()
+    imageController.current = null
+    setImageDraft(null)
     if (!nextFile) {
       setFile(null)
       return
     }
-    if (nextFile.size > 5 * 1024 * 1024) {
+    if (nextFile.size > maxAttachmentBytes) {
       setError('El archivo debe ser de 5 MB o menos.')
       setFile(null)
       if (fileRef.current) fileRef.current.value = ''
@@ -136,7 +169,27 @@ function TaskDetailContent({ task, comments, attachments, onClose, onSave, onDel
     }
 
     setFile(nextFile)
-    void uploadAttachment(nextFile)
+    if (!isTaskImageCandidate(nextFile)) {
+      void uploadAttachment(nextFile)
+      return
+    }
+
+    // Images are not uploaded until the user confirms which version to keep.
+    const controller = new AbortController()
+    imageController.current = controller
+    setImageDraft({ original: nextFile, status: 'processing', optimized: null, preserveOriginal: false })
+    void optimizeTaskImage(nextFile, controller.signal).then((optimized) => {
+      if (imageController.current !== controller) return
+      setImageDraft({ original: nextFile, status: optimized ? 'ready' : 'unavailable', optimized, preserveOriginal: false })
+    })
+  }
+
+  async function attachImageDraft() {
+    const draft = imageDraft
+    if (!draft || draft.status === 'processing') return
+    const chosen = !draft.preserveOriginal && draft.optimized ? draft.optimized : draft.original
+    setFile(chosen)
+    await uploadAttachment(chosen)
   }
 
   function handlePaste(event: React.ClipboardEvent<HTMLDivElement>) {
@@ -266,7 +319,7 @@ function TaskDetailContent({ task, comments, attachments, onClose, onSave, onDel
               onChange={(event) => {
                 const next = event.target.files?.[0] ?? null
                 handleAttachmentFile(next)
-                if (next && next.size > 5 * 1024 * 1024) event.target.value = ''
+                if (next && next.size > maxAttachmentBytes) event.target.value = ''
               }} />
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="ui-button ui-button--secondary" aria-describedby={`${id}-file-hint`}
@@ -275,6 +328,47 @@ function TaskDetailContent({ task, comments, attachments, onClose, onSave, onDel
                 {pending === 'upload' && file ? `Subiendo ${file.name}…` : file?.name ?? 'Ningún archivo seleccionado'}
               </span>
             </div>
+            {imageDraft && <div className="ui-feedback space-y-3" role="group" aria-label="Imagen por adjuntar">
+              <p className="break-all text-sm text-[var(--color-text)]">{imageDraft.original.name}</p>
+              {imageDraft.status === 'processing' ? <>
+                <p role="status">Optimizando imagen… (original: {formatFileSize(imageDraft.original.size)})</p>
+                <button type="button" className="ui-button ui-button--secondary ui-button--sm" onClick={cancelImageDraft}>
+                  Cancelar
+                </button>
+              </> : <>
+                <p className="text-sm">
+                  {imageDraft.status === 'unavailable'
+                    ? 'No se pudo reducir de forma segura. Se adjuntará el original.'
+                    : imageDraft.preserveOriginal
+                      ? 'Se adjuntará el original, sin cambios.'
+                      : 'Se adjuntará la versión optimizada.'}
+                </p>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Original: {formatFileSize(imageDraft.original.size)}
+                  {imageDraft.status === 'ready' && !imageDraft.preserveOriginal && imageDraft.optimized
+                    ? ` · Optimizada: ${formatFileSize(imageDraft.optimized.size)} (${Math.max(1, Math.round((1 - imageDraft.optimized.size / imageDraft.original.size) * 100))}% menos).`
+                    : ''}
+                </p>
+                {imageDraft.status === 'ready' && <button type="button" className="ui-button ui-button--secondary ui-button--sm"
+                  aria-pressed={imageDraft.preserveOriginal}
+                  disabled={busy}
+                  onClick={() => setImageDraft((current) => current ? { ...current, preserveOriginal: !current.preserveOriginal } : current)}>
+                  {imageDraft.preserveOriginal
+                    ? `Usar versión optimizada (${formatFileSize(imageDraft.optimized?.size ?? imageDraft.original.size)})`
+                    : 'Conservar original'}
+                </button>}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="ui-button ui-button--primary ui-button--sm" disabled={busy}
+                    onClick={() => { void attachImageDraft() }}>
+                    {pending === 'upload' ? 'Subiendo…' : 'Adjuntar imagen'}
+                  </button>
+                  <button type="button" className="ui-button ui-button--secondary ui-button--sm" disabled={busy}
+                    onClick={cancelImageDraft}>
+                    Cancelar
+                  </button>
+                </div>
+              </>}
+            </div>}
           </div>}
           {attachmentsLoading ? <p role="status">Cargando adjuntos…</p> : attachmentsError ? <p role="alert" className="ui-feedback ui-feedback--error">No se pudieron cargar los adjuntos. Vuelve a abrir la tarea para reintentar.</p>
             : <AttachmentsList attachments={attachments} disabled={busy} canManageAttachment={canManageAttachment}

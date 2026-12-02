@@ -1,11 +1,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TaskDetailModal } from './TaskDetailModal'
 import type { TaskAttachment, TaskWithAssignees } from '@/types'
 
 const sign = vi.hoisted(() => vi.fn())
+const optimize = vi.hoisted(() => vi.fn())
 vi.mock('./attachmentsApi', () => ({ signTaskAttachment: sign }))
+vi.mock('./optimizeTaskImage', () => ({ optimizeTaskImage: optimize }))
+
+beforeEach(() => {
+  optimize.mockReset()
+  optimize.mockResolvedValue(null)
+})
 
 const task: TaskWithAssignees = {
   board_id: 'offline',
@@ -422,7 +429,7 @@ describe('Detalle de tarea', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Archivo adjuntado.')
   })
 
-  it('sube automáticamente la imagen pegada mientras está abierta la pestaña Adjuntos y valida los 5 MB', async () => {
+  it('prepara la imagen pegada, valida los 5 MB y sube solo al confirmar', async () => {
     const user = userEvent.setup()
     let resolveUpload!: () => void
     const onUploadAttachment = vi.fn(() => new Promise<void>((resolve) => { resolveUpload = resolve }))
@@ -447,6 +454,11 @@ describe('Detalle de tarea', () => {
     const paste = createImagePasteEvent(image)
     fireEvent(dialog, paste)
     expect(paste.defaultPrevented).toBe(true)
+    expect(onUploadAttachment).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('group', { name: 'Imagen por adjuntar' })).getByText('captura.png')).toBeVisible()
+    expect(await screen.findByText(/Se adjuntará el original/)).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Adjuntar imagen' }))
     expect(onUploadAttachment).toHaveBeenCalledExactlyOnceWith(image)
     expect(screen.getByText('Subiendo captura.png…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Seleccionar archivo' })).toBeDisabled()
@@ -454,6 +466,32 @@ describe('Detalle de tarea', () => {
     await act(async () => { resolveUpload() })
     expect(screen.getByRole('status')).toHaveTextContent('Archivo adjuntado.')
     expect(screen.getByText('Ningún archivo seleccionado')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Imagen por adjuntar' })).not.toBeInTheDocument()
+  })
+
+  it('permite adjuntar la versión optimizada o conservar el original byte por byte', async () => {
+    const user = userEvent.setup()
+    const original = new File(['contenido original'], 'foto.jpg', { type: 'image/jpeg' })
+    const optimized = new File(['webp pequeño'], 'foto.webp', { type: 'image/webp' })
+    optimize.mockResolvedValueOnce(optimized)
+    const onUploadAttachment = vi.fn().mockResolvedValue(undefined)
+    const { container } = render(<TaskDetailModal {...base} onUploadAttachment={onUploadAttachment} />)
+    await user.click(screen.getByRole('tab', { name: /adjuntos/i }))
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+
+    await user.upload(input, original)
+    expect(await screen.findByText(/Se adjuntará la versión optimizada/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Conservar original' }))
+    expect(screen.getByText('Se adjuntará el original, sin cambios.')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Adjuntar imagen' }))
+    expect(onUploadAttachment).toHaveBeenCalledExactlyOnceWith(original)
+
+    optimize.mockResolvedValueOnce(optimized)
+    await user.upload(input, original)
+    expect(await screen.findByText(/Se adjuntará la versión optimizada/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Adjuntar imagen' }))
+    expect(onUploadAttachment).toHaveBeenNthCalledWith(2, optimized)
+    expect(await original.text()).toBe('contenido original')
   })
 
   it('si la subida falla conserva el nombre y permite reintentar seleccionando de nuevo el archivo', async () => {

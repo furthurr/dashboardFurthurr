@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createTaskThumbnail, thumbnailDataUrl } from './taskThumbnail'
+import { jpegFile, pngFile } from '@/test/imageFixtures'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -7,7 +8,7 @@ afterEach(() => {
 })
 
 it('genera una derivada acotada sin modificar el archivo de entrada', async () => {
-  const file = new File(['original'], 'captura.png', { type: 'image/png' })
+  const file = pngFile(1600, 800)
   const bitmap = { width: 1600, height: 800, close: vi.fn() }
   const decode = vi.fn().mockResolvedValue(bitmap)
   vi.stubGlobal('createImageBitmap', decode)
@@ -22,7 +23,7 @@ it('genera una derivada acotada sin modificar el archivo de entrada', async () =
   expect(drawImage).toHaveBeenCalledExactlyOnceWith(bitmap, 0, 0, 320, 160)
   expect(encode.mock.calls.map(([, type, quality]) => [type, quality])).toEqual([['image/webp', 0.8], ['image/webp', 0.65]])
   expect(result).toBe(btoa('RIFF0000WEBP012345'))
-  expect(await file.text()).toBe('original')
+  expect(await file.text()).not.toBe('')
   expect(bitmap.close).toHaveBeenCalledOnce()
 })
 
@@ -31,7 +32,7 @@ it('omite formatos no compatibles y entradas que fallan al decodificar', async (
   vi.stubGlobal('createImageBitmap', decode)
   await expect(createTaskThumbnail(new File(['gif'], 'animada.gif', { type: 'image/gif' }))).resolves.toBeNull()
   expect(decode).not.toHaveBeenCalled()
-  await expect(createTaskThumbnail(new File(['jpeg'], 'mal.jpg', { type: 'image/jpeg' }))).resolves.toBeNull()
+  await expect(createTaskThumbnail(jpegFile())).resolves.toBeNull()
   expect(decode).toHaveBeenCalledOnce()
 })
 

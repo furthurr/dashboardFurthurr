@@ -1,10 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CreateTaskModal } from './CreateTaskModal'
 
+const optimize = vi.hoisted(() => vi.fn())
+vi.mock('./optimizeTaskImage', () => ({ optimizeTaskImage: optimize }))
+
 const base = { isOpen: true, onClose: vi.fn(), onSubmit: vi.fn(), isLoading: false }
+
+beforeEach(() => {
+  optimize.mockReset()
+  optimize.mockResolvedValue(null)
+})
 
 afterEach(() => { document.body.style.overflow = '' })
 
@@ -198,6 +206,35 @@ describe('Crear tarea: diálogo', () => {
     await user.type(screen.getByLabelText(/título/i), 'Con imagen pegada')
     await user.click(screen.getByRole('button', { name: 'Crear Tarea' }))
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ files: [image] }))
+  })
+
+  it('envía por defecto la versión optimizada de una imagen, sin reemplazar el archivo fuente', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    const original = new File(['original'], 'foto.jpg', { type: 'image/jpeg' })
+    const optimized = new File(['webp'], 'foto.webp', { type: 'image/webp' })
+    optimize.mockResolvedValueOnce(optimized)
+    const { container } = render(<CreateTaskModal {...base} onSubmit={onSubmit} />)
+    await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, original)
+    expect(await screen.findByText(/Optimizada: /)).toBeVisible()
+    await user.type(screen.getByLabelText(/título/i), 'Con imagen')
+    await user.click(screen.getByRole('button', { name: 'Crear Tarea' }))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ files: [optimized] }))
+    expect(await original.text()).toBe('original')
+  })
+
+  it('permite conservar el original antes de crear la tarea', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    const original = new File(['original'], 'foto.jpg', { type: 'image/jpeg' })
+    optimize.mockResolvedValueOnce(new File(['webp'], 'foto.webp', { type: 'image/webp' }))
+    const { container } = render(<CreateTaskModal {...base} onSubmit={onSubmit} />)
+    await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, original)
+    await user.click(await screen.findByRole('button', { name: 'Conservar original' }))
+    expect(screen.getByRole('button', { name: /Usar optimizada/ })).toBeVisible()
+    await user.type(screen.getByLabelText(/título/i), 'Con original')
+    await user.click(screen.getByRole('button', { name: 'Crear Tarea' }))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ files: [original] }))
   })
 
   it('no intercepta el pegado de texto ni de contenido que no sea imagen', () => {
