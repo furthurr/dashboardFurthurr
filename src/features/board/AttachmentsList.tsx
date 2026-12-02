@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { type TaskAttachment } from '@/types'
+import { signTaskAttachment } from './attachmentsApi'
 
 interface AttachmentsListProps {
   attachments: TaskAttachment[]
@@ -20,6 +21,52 @@ function splitFileName(name: string) {
   return dot > 0 && dot < name.length - 1
     ? { base: name.slice(0, dot), extension: name.slice(dot) }
     : { base: name, extension: '' }
+}
+
+function AttachmentOpenButton({ attachment, disabled }: { attachment: TaskAttachment; disabled: boolean }) {
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState('')
+
+  async function open() {
+    setError('')
+    // Reserve the tab inside the click gesture, before the asynchronous signature.
+    const tab = window.open('about:blank', '_blank')
+    if (!tab) {
+      setError('Permite ventanas emergentes para abrir el adjunto.')
+      return
+    }
+    setOpening(true)
+    try {
+      tab.opener = null
+      const referrer = tab.document.createElement('meta')
+      referrer.name = 'referrer'
+      referrer.content = 'no-referrer'
+      tab.document.head.append(referrer)
+      tab.document.body.textContent = 'Abriendo adjunto…'
+      const url = await signTaskAttachment(attachment.file_url)
+      if (!tab.closed) tab.location.replace(url)
+    } catch {
+      tab.close()
+      setError('No se pudo abrir el adjunto. Inténtalo de nuevo.')
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return <div>
+    <button
+      type="button"
+      className="ui-button ui-button--secondary ui-button--sm"
+      aria-label={`Ver ${attachment.file_name} (se abre en otra pestaña)`}
+      disabled={disabled || opening}
+      onClick={() => { void open() }}
+    >{opening ? 'Abriendo…' : 'Ver'}
+      <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
+      </svg>
+    </button>
+    {error && <p role="alert" className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>}
+  </div>
 }
 
 export function AttachmentsList({ attachments, onRenameAttachment, onDeleteAttachment, canManageAttachment, disabled = false }: AttachmentsListProps) {
@@ -82,18 +129,7 @@ export function AttachmentsList({ attachments, onRenameAttachment, onDeleteAttac
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <a
-              href={attachment.signed_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ui-button ui-button--secondary ui-button--sm"
-              aria-label={`Ver ${attachment.file_name} (se abre en otra pestaña)`}
-            >
-              Ver
-              <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
-              </svg>
-            </a>
+            <AttachmentOpenButton attachment={attachment} disabled={disabled} />
             {canManage && !isEditing && onRenameAttachment && (
               <button type="button" className="ui-button ui-button--secondary ui-button--sm" disabled={disabled}
                 aria-label={`Cambiar nombre de ${attachment.file_name}`}

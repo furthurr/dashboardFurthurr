@@ -31,6 +31,8 @@ vi.mock('./commentsApi', () => ({
 vi.mock('./attachmentsApi', () => ({
   useAttachments: () => ({ data: mocks.attachments, isLoading: false, error: null }),
   useTaskImagePreviews: mocks.taskImages,
+  useTaskThumbnail: () => ({}),
+  useAttachmentSignedUrl: () => ({ data: 'https://signed.example/referencia.png' }),
   useUploadAttachment: () => mocks.upload, useRenameAttachment: () => mocks.renameAttachment,
   useDeleteAttachment: () => mocks.deleteAttachment,
 }))
@@ -46,7 +48,7 @@ const task: TaskWithAssignees = {
 }
 const attachment: TaskAttachment = {
   id: 'attachment-1', task_id: task.id, uploaded_by: 'uploader-1', file_name: 'reporte.pdf',
-  file_url: 'https://project.example/task-attachments/task-1/reporte.pdf', signed_url: 'https://signed.example/reporte',
+  file_url: 'https://project.example/task-attachments/task-1/reporte.pdf',
   file_size: 1024, mime_type: 'application/pdf', created_at: '2026-10-26',
 }
 const renderBoard = () => render(<MemoryRouter><BoardPage boardId="offline" boardName="Offline" boards={[]} /></MemoryRouter>)
@@ -233,6 +235,7 @@ describe('Integración del tablero', () => {
     expect(screen.queryByRole('button', { name: `Abrir tarea: ${task.title}` })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Abrir tarea: Solo Bruno' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Abrir tarea: Solo Ana' })).toBeVisible()
+    expect(mocks.taskImages).toHaveBeenLastCalledWith(['a', 'both'])
     expect(within(screen.getByLabelText('Resumen de tareas')).getByText('Total').parentElement).toHaveTextContent('Total2')
     await user.click(filter.getByRole('checkbox', { name: /Bruno/ }))
     expect(screen.getAllByRole('button', { name: 'Abrir tarea: Compartida' })).toHaveLength(1)
@@ -395,13 +398,14 @@ describe('Integración del tablero', () => {
   it('muestra en los cards las miniaturas recibidas para cada tarea y abre su imagen', async () => {
     const user = userEvent.setup()
     mocks.taskImages.mockReturnValue({ data: {
-      [task.id]: [{ id: 'image-1', fileName: 'referencia.png', signedUrl: 'https://example.test/referencia.png' }],
+      [task.id]: [{ id: 'image-1', fileName: 'referencia.png', fileUrl: 'https://example.test/task-attachments/referencia.png', hasThumbnail: false }],
     } })
     renderBoard()
 
-    await user.click(screen.getByRole('button', { name: 'Ampliar imagen: referencia.png' }))
+    expect(screen.queryByRole('img', { name: 'referencia.png' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ver imagen completa: referencia.png' }))
     expect(screen.getByRole('dialog', { name: task.title, description: 'referencia.png' })).toBeVisible()
-    expect(screen.getByRole('img', { name: 'referencia.png' })).toHaveAttribute('src', 'https://example.test/referencia.png')
+    expect(screen.getByRole('img', { name: 'referencia.png' })).toHaveAttribute('src', 'https://signed.example/referencia.png')
   })
 
   it('crea la tarea antes de subir los archivos seleccionados y los asocia a su id', async () => {

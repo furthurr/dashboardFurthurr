@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { TaskDetailModal } from './TaskDetailModal'
 import type { TaskAttachment, TaskWithAssignees } from '@/types'
 
+const sign = vi.hoisted(() => vi.fn())
+vi.mock('./attachmentsApi', () => ({ signTaskAttachment: sign }))
+
 const task: TaskWithAssignees = {
   board_id: 'offline',
   id: 'task-1', title: 'Revisar diseño', description: 'Descripción original',
@@ -73,11 +76,31 @@ describe('ID de tarea en el detalle', () => {
 
 const attachment: TaskAttachment = {
   id: 'attachment-1', task_id: task.id, uploaded_by: 'uploader-1', file_name: 'contrato.pdf',
-  file_url: 'https://project.example/task-attachments/task-1/uuid.pdf', signed_url: 'https://signed.example/contrato',
+  file_url: 'https://project.example/task-attachments/task-1/uuid.pdf',
   file_size: 1024, mime_type: 'application/pdf', created_at: '2026-10-26',
 }
 
 describe('Gestión de adjuntos', () => {
+  it('pide la firma solo al abrir y navega la pestaña reservada sin opener', async () => {
+    const user = userEvent.setup()
+    const replace = vi.fn()
+    const tab = { document: document.implementation.createHTMLDocument(), opener: window, location: { replace }, closed: false }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+    const url = 'https://signed.example/contrato'
+    sign.mockResolvedValueOnce(url)
+    try {
+      render(<TaskDetailModal {...base} initialTab="attachments" attachments={[attachment]} />)
+      expect(sign).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Ver contrato.pdf (se abre en otra pestaña)' }))
+      expect(open).toHaveBeenCalledExactlyOnceWith('about:blank', '_blank')
+      expect(sign).toHaveBeenCalledExactlyOnceWith(attachment.file_url)
+      expect(tab.opener).toBeNull()
+      expect(replace).toHaveBeenCalledExactlyOnceWith(url)
+    } finally {
+      open.mockRestore()
+    }
+  })
+
   it('permite editar el nombre mostrado y confirma el guardado', async () => {
     const user = userEvent.setup()
     const onRenameAttachment = vi.fn().mockResolvedValue(undefined)

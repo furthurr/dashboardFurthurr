@@ -77,7 +77,6 @@ export interface TaskAttachment {
   uploaded_by: string
   file_name: string
   file_url: string
-  signed_url?: string
   file_size: number
   mime_type: string
   created_at: string

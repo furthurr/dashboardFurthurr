@@ -86,6 +86,8 @@ export function useDeleteBoard() {
       cache.removeQueries({ queryKey: ['comments'] })
       cache.removeQueries({ queryKey: ['attachments'] })
       cache.removeQueries({ queryKey: ['task-image-previews'] })
+      cache.removeQueries({ queryKey: ['task-thumbnail'] })
+      cache.removeQueries({ queryKey: ['attachment-signed-url'] })
       void cache.invalidateQueries({ queryKey: ['boards'] })
     },
   })
@@ -139,6 +141,8 @@ export function useMoveTaskToBoard() {
       cache.removeQueries({ queryKey: ['comments'] })
       cache.removeQueries({ queryKey: ['attachments'] })
       cache.removeQueries({ queryKey: ['task-image-previews'] })
+      cache.removeQueries({ queryKey: ['task-thumbnail'] })
+      cache.removeQueries({ queryKey: ['attachment-signed-url'] })
       await cache.invalidateQueries({ queryKey: ['tasks'] })
       await cache.invalidateQueries({ queryKey: ['boards'] })
     },

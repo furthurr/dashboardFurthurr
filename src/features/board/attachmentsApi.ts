@@ -2,11 +2,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { getStorageObjectPath } from '@/lib/storage'
 import { type TaskAttachment } from '@/types'
+import { createTaskThumbnail, thumbnailDataUrl } from './taskThumbnail'
 
 export interface TaskImagePreview {
   id: string
   fileName: string
-  signedUrl: string
+  fileUrl: string
+  hasThumbnail: boolean
 }
 
 export async function fetchAttachments(taskId: string): Promise<TaskAttachment[]> {
@@ -17,14 +19,27 @@ export async function fetchAttachments(taskId: string): Promise<TaskAttachment[]
     .order('created_at', { ascending: true })
 
   if (error) throw error
-  const attachments = (data || []) as TaskAttachment[]
-  return Promise.all(attachments.map(async (attachment) => {
-    const path = getStorageObjectPath(attachment.file_url)
-    if (!path) throw new Error('Ruta de adjunto no válida')
-    const { data: signed, error: signingError } = await supabase.storage.from('task-attachments').createSignedUrl(path, 60)
-    if (signingError) throw signingError
-    return { ...attachment, signed_url: signed.signedUrl }
-  }))
+  return (data || []) as TaskAttachment[]
+}
+
+export async function signTaskAttachment(fileUrl: string): Promise<string> {
+  const path = getStorageObjectPath(fileUrl)
+  if (!path) throw new Error('Ruta de adjunto no válida')
+  const { data, error } = await supabase.storage.from('task-attachments').createSignedUrl(path, 60)
+  if (error) throw error
+  if (!data?.signedUrl) throw new Error('No se pudo abrir el adjunto')
+  return data.signedUrl
+}
+
+export function useAttachmentSignedUrl(fileUrl: string) {
+  return useQuery({
+    queryKey: ['attachment-signed-url', fileUrl],
+    queryFn: () => signTaskAttachment(fileUrl),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  })
 }
 
 export function useAttachments(taskId: string | null) {
@@ -32,8 +47,7 @@ export function useAttachments(taskId: string | null) {
     queryKey: ['attachments', taskId],
     queryFn: () => (taskId ? fetchAttachments(taskId) : Promise.resolve([])),
     enabled: !!taskId,
-    staleTime: 0,
-    refetchInterval: 45_000,
+    staleTime: 60_000,
   })
 }
 
@@ -71,46 +85,51 @@ export async function deleteAttachment(attachmentId: string, fileUrl: string): P
 }
 
 export async function fetchTaskImagePreviews(taskIds: string[]): Promise<Record<string, TaskImagePreview[]>> {
-  if (taskIds.length === 0) return {}
-
-  const { data, error } = await supabase
-    .from('task_attachments')
-    .select('id, task_id, file_name, file_url, mime_type')
-    .in('task_id', taskIds)
-    .order('created_at', { ascending: true })
-
-  if (error) throw error
-
-  const attachmentRows = (data || []) as Array<{
+  type ImageRow = {
     id: string
     task_id: string
     file_name: string
     file_url: string
-    mime_type: string
-  }>
-  const imageRows = attachmentRows
-    .filter((attachment) => attachment.mime_type.toLowerCase().startsWith('image/'))
-    .map((attachment) => ({ attachment, path: getStorageObjectPath(attachment.file_url) }))
-    .filter((entry): entry is { attachment: typeof attachmentRows[number]; path: string } => entry.path !== null)
-
-  if (imageRows.length === 0) return {}
-
-  const { data: signedUrls, error: signedUrlError } = await supabase.storage
-    .from('task-attachments')
-    .createSignedUrls(imageRows.map(({ path }) => path), 60)
-
-  if (signedUrlError) throw signedUrlError
+    task_attachment_thumbnails?: { attachment_id: string } | { attachment_id: string }[] | null
+  }
+  const pageSize = 200
+  let includeThumbnail = true
 
   const previewsByTask: Record<string, TaskImagePreview[]> = {}
-  imageRows.forEach(({ attachment }, index) => {
-    const signedUrl = signedUrls?.[index]?.signedUrl
-    if (!signedUrl) return
-
-    const previews = previewsByTask[attachment.task_id] ?? []
-    previews.push({ id: attachment.id, fileName: attachment.file_name, signedUrl })
-    previewsByTask[attachment.task_id] = previews
-  })
-
+  for (let batch = 0; batch < taskIds.length; batch += 100) {
+    const ids = taskIds.slice(batch, batch + 100)
+    for (let offset = 0; ; offset += pageSize) {
+      const load = (withThumbnail: boolean) => {
+        const table = supabase.from('task_attachments')
+        return (withThumbnail
+          ? table.select('id, task_id, file_name, file_url, task_attachment_thumbnails(attachment_id)')
+          : table.select('id, task_id, file_name, file_url'))
+          .in('task_id', ids)
+          .ilike('mime_type', 'image/%')
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(offset, offset + pageSize - 1)
+      }
+      let result = await load(includeThumbnail)
+      if (includeThumbnail && result.error?.code === 'PGRST200') {
+        // Allow a staggered SPA/SQL rollout: markers still open the original on demand.
+        includeThumbnail = false
+        result = await load(false)
+      }
+      if (result.error) throw result.error
+      const rows = (result.data ?? []) as ImageRow[]
+      for (const row of rows) {
+        if (!getStorageObjectPath(row.file_url)) continue
+        const thumbnail = row.task_attachment_thumbnails
+        const previews = previewsByTask[row.task_id] ??= []
+        previews.push({
+          id: row.id, fileName: row.file_name, fileUrl: row.file_url,
+          hasThumbnail: Array.isArray(thumbnail) ? thumbnail.length > 0 : Boolean(thumbnail),
+        })
+      }
+      if (rows.length < pageSize) break
+    }
+  }
   return previewsByTask
 }
 
@@ -121,8 +140,25 @@ export function useTaskImagePreviews(taskIds: string[]) {
     queryKey: ['task-image-previews', normalizedTaskIds],
     queryFn: () => fetchTaskImagePreviews(normalizedTaskIds),
     enabled: normalizedTaskIds.length > 0,
-    staleTime: 0,
-    refetchInterval: 45_000,
+    staleTime: 60_000,
+  })
+}
+
+export function useTaskThumbnail(attachmentId: string | null) {
+  return useQuery({
+    queryKey: ['task-thumbnail', attachmentId],
+    queryFn: async () => {
+      if (!attachmentId) return null
+      const { data, error } = await supabase.from('task_attachment_thumbnails')
+        .select('webp_base64').eq('attachment_id', attachmentId).maybeSingle()
+      if (error) throw error
+      return thumbnailDataUrl(data?.webp_base64)
+    },
+    enabled: attachmentId !== null,
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
@@ -169,6 +205,16 @@ export function useUploadAttachment() {
         .single()
 
       if (error) throw error
+
+      const thumbnail = await createTaskThumbnail(file)
+      if (thumbnail) {
+        try {
+          // The original is already committed; a missing derivative only changes its preview.
+          await supabase.from('task_attachment_thumbnails').insert({ attachment_id: data.id, webp_base64: thumbnail })
+        } catch {
+          // Offline or interrupted optional write: the original remains usable.
+        }
+      }
       return data
     },
     onSuccess: (_data, variables) => {
@@ -197,7 +243,9 @@ export function useDeleteAttachment() {
   return useMutation({
     mutationFn: ({ attachmentId, fileUrl }: { attachmentId: string; fileUrl: string }) =>
       deleteAttachment(attachmentId, fileUrl),
-    onSuccess: () => {
+    onSuccess: (_data, { attachmentId, fileUrl }) => {
+      queryClient.removeQueries({ queryKey: ['task-thumbnail', attachmentId], exact: true })
+      queryClient.removeQueries({ queryKey: ['attachment-signed-url', fileUrl], exact: true })
       queryClient.invalidateQueries({ queryKey: ['attachments'] })
       queryClient.invalidateQueries({ queryKey: ['task-image-previews'] })
     },

@@ -5,6 +5,7 @@ import { ProfileAvatar } from '@/shared/ui/ProfileAvatar'
 import { type TaskImagePreview } from './attachmentsApi'
 import { PRIORITY_COLORS } from './constants'
 import { CopyTaskId } from './CopyTaskId'
+import { FullTaskImage, TaskImageTile } from './TaskImage'
 
 interface TaskCardProps {
   task: TaskWithAssignees
@@ -82,19 +83,7 @@ export function TaskCard({
         {images.length > 0 && !isDragging && (
           <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label={`Imágenes adjuntas a ${task.title}`}>
             {images.map((image) => (
-              <button
-                key={image.id}
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setPreviewImageId(image.id)
-                }}
-                aria-label={`Ampliar imagen: ${image.fileName}`}
-                title={`Ampliar imagen: ${image.fileName}`}
-                className="overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]"
-              >
-                <img src={image.signedUrl} alt="" className="h-24 w-full object-cover" />
-              </button>
+              <TaskImageTile key={image.id} image={image} onOpen={() => setPreviewImageId(image.id)} />
             ))}
           </div>
         )}
@@ -223,11 +212,7 @@ export function TaskCard({
         <Dialog title={task.title} subtitle={previewImage.fileName} onClose={() => setPreviewImageId(null)} className="max-w-6xl">
           <div className="dialog-body space-y-5">
             <div className="relative flex min-h-56 w-full items-center justify-center overflow-hidden rounded-[var(--radius-md)] bg-[var(--color-surface)]">
-              <img
-                src={previewImage.signedUrl}
-                alt={previewImage.fileName}
-                className="max-h-[65dvh] max-w-full object-contain"
-              />
+              <FullTaskImage key={previewImage.id} image={previewImage} />
               {images.length > 1 && <>
                 <button
                   type="button"

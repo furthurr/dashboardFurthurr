@@ -5,6 +5,11 @@ import type { TaskWithAssignees } from '@/types'
 import type { TaskImagePreview } from './attachmentsApi'
 import { SortableTaskCard } from './SortableTaskCard'
 
+vi.mock('./attachmentsApi', () => ({
+  useTaskThumbnail: () => ({}),
+  useAttachmentSignedUrl: (url: string) => ({ data: url.replace('example.test', 'signed.example') }),
+}))
+
 const sortable = vi.hoisted(() => ({
   onKeyDown: vi.fn(),
   onPointerDown: vi.fn(),
@@ -172,16 +177,16 @@ describe('TaskCard: apertura y movimiento independientes', () => {
     const user = userEvent.setup()
     const onClick = vi.fn()
     const image: TaskImagePreview = {
-      id: 'image-1', fileName: 'boceto.png', signedUrl: 'https://example.test/boceto.png',
+      id: 'image-1', fileName: 'boceto.png', fileUrl: 'https://example.test/task-attachments/boceto.png', hasThumbnail: false,
     }
     render(<SortableTaskCard task={task} images={[image]} onClick={onClick} />)
 
-    await user.click(screen.getByRole('button', { name: 'Ampliar imagen: boceto.png' }))
+    await user.click(screen.getByRole('button', { name: 'Ver imagen completa: boceto.png' }))
     const dialog = screen.getByRole('dialog', { name: task.title, description: 'boceto.png' })
     expect(dialog).toBeVisible()
     expect(within(dialog).getByRole('heading', { level: 2, name: task.title })).toBeVisible()
     expect(within(dialog).getByText('boceto.png')).toBeVisible()
-    expect(screen.getByRole('img', { name: 'boceto.png' })).toHaveAttribute('src', image.signedUrl)
+    expect(screen.getByRole('img', { name: 'boceto.png' })).toHaveAttribute('src', 'https://signed.example/task-attachments/boceto.png')
     expect(screen.getByRole('heading', { name: 'Descripción de la actividad' })).toBeVisible()
     expect(within(dialog).getByText(task.description!)).toBeVisible()
     expect(screen.queryByRole('button', { name: /imagen anterior/i })).not.toBeInTheDocument()
@@ -195,12 +200,12 @@ describe('TaskCard: apertura y movimiento independientes', () => {
   it('navega entre las imágenes de la misma tarea y bloquea el avance en los extremos', async () => {
     const user = userEvent.setup()
     const images: TaskImagePreview[] = [
-      { id: 'image-1', fileName: 'primera.png', signedUrl: 'https://example.test/primera.png' },
-      { id: 'image-2', fileName: 'segunda.png', signedUrl: 'https://example.test/segunda.png' },
+      { id: 'image-1', fileName: 'primera.png', fileUrl: 'https://example.test/task-attachments/primera.png', hasThumbnail: false },
+      { id: 'image-2', fileName: 'segunda.png', fileUrl: 'https://example.test/task-attachments/segunda.png', hasThumbnail: false },
     ]
     render(<SortableTaskCard task={{ ...task, description: 'Descripción de esta actividad' }} images={images} />)
 
-    await user.click(screen.getByRole('button', { name: 'Ampliar imagen: primera.png' }))
+    await user.click(screen.getByRole('button', { name: 'Ver imagen completa: primera.png' }))
     const firstDialog = screen.getByRole('dialog', { name: task.title, description: 'primera.png' })
     expect(firstDialog).toBeVisible()
     expect(screen.getByRole('button', { name: `Imagen anterior de ${task.title}` })).toBeDisabled()
@@ -209,7 +214,7 @@ describe('TaskCard: apertura y movimiento independientes', () => {
 
     await user.click(screen.getByRole('button', { name: `Imagen siguiente de ${task.title}` }))
     expect(screen.getByRole('dialog', { name: task.title, description: 'segunda.png' })).toBeVisible()
-    expect(screen.getByRole('img', { name: 'segunda.png' })).toHaveAttribute('src', images[1].signedUrl)
+    expect(screen.getByRole('img', { name: 'segunda.png' })).toHaveAttribute('src', 'https://signed.example/task-attachments/segunda.png')
     expect(screen.getByRole('button', { name: `Imagen anterior de ${task.title}` })).toBeEnabled()
     expect(screen.getByRole('button', { name: `Imagen siguiente de ${task.title}` })).toBeDisabled()
 

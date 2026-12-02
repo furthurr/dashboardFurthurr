@@ -39,7 +39,6 @@ export function BoardPage({ boardId, boardName, boards, readOnly = false }: { bo
   const { user, profile } = useAuth()
   const { data: tasks = [], isLoading, error, refetch } = useTasks(boardId)
   const moveToBoard = useMoveTaskToBoard()
-  const { data: taskImages = {} } = useTaskImagePreviews(tasks.map((task) => task.id))
   const updateTaskStatus = useUpdateTaskStatus()
   const createTask = useCreateTask()
   const deleteTask = useDeleteTask()
@@ -118,6 +117,11 @@ export function BoardPage({ boardId, boardName, boards, readOnly = false }: { bo
     })
   )
 
+  const displayTasks = (prevTasks === tasks ? optimisticTasks : null) ?? tasks
+  const visibleTasks = filterUserIds.length === 0 ? displayTasks
+    : displayTasks.filter((task) => task.assignees.some((person) => filterUserIds.includes(person.id)))
+  const { data: taskImages = {} } = useTaskImagePreviews(visibleTasks.map((task) => task.id))
+
   if (isLoading) {
     return (
       <main className="board-shell grid place-items-center p-6" aria-busy="true">
@@ -143,10 +147,6 @@ export function BoardPage({ boardId, boardName, boards, readOnly = false }: { bo
       setOptimisticTasks(null)
     }
   }
-
-  const displayTasks = optimisticTasks ?? tasks
-  const visibleTasks = filterUserIds.length === 0 ? displayTasks
-    : displayTasks.filter((task) => task.assignees.some((person) => filterUserIds.includes(person.id)))
 
   const tasksByColumn = BOARD_COLUMNS.reduce<Record<TaskStatus, typeof displayTasks>>(
     (acc, col) => {
