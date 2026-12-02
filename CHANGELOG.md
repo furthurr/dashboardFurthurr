@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.18.0] - 2026-12-02
+
+### Funcionalidades
+
+- Mostrar miniaturas privadas en las tarjetas del Kanban y cargar el archivo original únicamente al seleccionar «Ver imagen completa». Los adjuntos sin miniatura conservan la apertura bajo demanda.
+- Generar en el navegador una miniatura WebP para nuevos adjuntos JPEG, PNG y WebP compatibles, sin modificar el original. Si no se puede generar, el adjunto sigue disponible.
+
+### Rendimiento
+
+- Cargar miniaturas cerca del área visible y eliminar la renovación masiva de firmas cada 45 segundos. El detalle firma únicamente el archivo que se solicita abrir.
+- Las 51 imágenes históricas verificadas en Dashboard ya disponen de miniatura. Esta publicación de la SPA no requiere reaplicar SQL ni reprocesar imágenes.
+
 ## [v0.17.0] - 2026-11-24
 
 ### Funcionalidades
